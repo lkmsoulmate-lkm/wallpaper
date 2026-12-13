@@ -185,7 +185,7 @@
     }
   </style>
 
-  <!-- 原有壁纸核心运行时与 WebGL 着色器钩子 -->
+  <!-- 壁纸核心运行时、属性缓存重放与 WebGL 着色器钩子 -->
   <script>
     let isWallpaperRenderPaused = false;
     const originalRAF = window.requestAnimationFrame.bind(window);
@@ -206,66 +206,72 @@
       window.__mediaState._callbacks.forEach(function(cb) { cb(window.__mediaState); });
     };
 
-    window.wallpaperPropertyListener = {
-      applyUserProperties: function(properties) {}
+    // 缓存所有下发过的属性，等壁纸内核真正挂载后自动重放，防止模块异步加载导致初始属性丢失
+    const cachedWallpaperProps = {
+      gridSize: { value: 640 },
+      rain: { value: true },
+      enable_rain: { value: true },
+      droplets: { value: true },
+      particles: { value: true },
+      density: { value: 8.0 },
+      intensity: { value: 8.0 },
+      speed: { value: 3.5 },
+      particle_count: { value: 6000 },
+      ripple_intensity: { value: 6 },
+      ripple_frequency: { value: 5.5 },
+      interactive: { value: true },
+      audio: { value: true },
+      amplitude: { value: 6.0 },
+      audio_intensity: { value: 3.8 },
+      audio_response: { value: 5.0 },
+      displacement: { value: 3.2 },
+      bass_boost: { value: 3.0 },
+      audioIntensity: { value: 1.6 },
+      responseRange: { value: 2.5 },
+      peakColorEnabled: { value: true },
+      peakColorIntensity: { value: 0.05 },
+      pulseEnabled: { value: true },
+      pulseSensitivity: { value: 0.08 },
+      pulseCooldown: { value: 6 },
+      meteorEnabled: { value: true },
+      enable_meteor: { value: true },
+      meteor: { value: true },
+      meteorSensitivity: { value: 0.06 },
+      meteor_sensitivity: { value: 0.06 },
+      meteorCooldown: { value: 1 },
+      meteorClickEnabled: { value: true },
+      idleWaveEnabled: { value: true },
+      idleWaveDebounce: { value: 1.2 },
+      idleWaveFadeDuration: { value: 1.5 },
+      themeCycleInterval: { value: 60 },
+      showPlayerController: { value: false },
+      showAlbumCover: { value: false },
+      cameraDistance: { value: 80 },
+      cameraAngleY: { value: 28 },
+      cameraAngleX: { value: 48 },
+      autoRotateEnabled: { value: false },
+      autoRotateSpeed: { value: 6 }
     };
 
-    const injectProperties = () => {
-      if (window.wallpaperPropertyListener && typeof window.wallpaperPropertyListener.applyUserProperties === 'function') {
-        const fullProps = {
-          gridSize: { value: 640 },
-          rain: { value: true },
-          enable_rain: { value: true },
-          droplets: { value: true },
-          particles: { value: true },
-          density: { value: 8.0 },
-          intensity: { value: 8.0 },
-          speed: { value: 3.5 },
-          particle_count: { value: 6000 },
-          ripple_intensity: { value: 6 },
-          ripple_frequency: { value: 5.5 },
-          interactive: { value: true },
-          audio: { value: true },
-          amplitude: { value: 6.0 },
-          audio_intensity: { value: 3.8 },
-          audio_response: { value: 5.0 },
-          displacement: { value: 3.2 },
-          bass_boost: { value: 3.0 },
-          audioIntensity: { value: 1.6 },
-          responseRange: { value: 2.5 },
-          peakColorEnabled: { value: true },
-          peakColorIntensity: { value: 0.05 },
-          pulseEnabled: { value: true },
-          pulseSensitivity: { value: 0.08 },
-          pulseCooldown: { value: 6 },
-          meteorEnabled: { value: true },
-          enable_meteor: { value: true },
-          meteor: { value: true },
-          meteorSensitivity: { value: 0.06 },
-          meteor_sensitivity: { value: 0.06 },
-          meteorCooldown: { value: 1 },
-          meteorClickEnabled: { value: true },
-          idleWaveEnabled: { value: true },
-          idleWaveDebounce: { value: 1.2 },
-          idleWaveFadeDuration: { value: 1.5 },
-          themeCycleInterval: { value: 60 },
-          showPlayerController: { value: false },
-          showAlbumCover: { value: false },
-          cameraDistance: { value: 80 },
-          cameraAngleY: { value: 28 },
-          cameraAngleX: { value: 48 },
-          autoRotateEnabled: { value: false },
-          autoRotateSpeed: { value: 6 }
+    let _realApplyUserProperties = null;
+    window.wallpaperPropertyListener = {
+      get applyUserProperties() {
+        return _realApplyUserProperties || function(props) {
+          Object.assign(cachedWallpaperProps, props);
         };
-        window.wallpaperPropertyListener.applyUserProperties(fullProps);
+      },
+      set applyUserProperties(fn) {
+        _realApplyUserProperties = fn;
+        if (typeof fn === 'function') {
+          setTimeout(() => fn({ ...cachedWallpaperProps }), 0);
+        }
       }
     };
-
-    setTimeout(injectProperties, 50);
 
     let registeredAudioCallback = null;
     window.wallpaperRegisterAudioListener = function(callback) {
       registeredAudioCallback = callback;
+      console.log('[SPX Bridge] 壁纸音频监听器已成功注册');
     };
 
     function parseHSLFromHex(hex) {
@@ -397,7 +403,13 @@
     let tailSmoothWeight = 1.0;
     const ZERO_ARRAY = new Array(128).fill(0);
 
-    // 暴露同页面直接控制桥接器（无需 postMessage 序列化开销）
+    function applyPropsSafe(props) {
+      Object.assign(cachedWallpaperProps, props);
+      if (typeof _realApplyUserProperties === 'function') {
+        _realApplyUserProperties(props);
+      }
+    }
+
     window.__SPX_WALLPAPER_BRIDGE__ = {
       pauseRender() {
         isWallpaperRenderPaused = true;
@@ -414,7 +426,10 @@
         }
       },
       pushAudio(raw) {
-        if (isWallpaperRenderPaused || typeof registeredAudioCallback !== 'function') return;
+        if (isWallpaperRenderPaused) {
+          this.resumeRender();
+        }
+        if (typeof registeredAudioCallback !== 'function') return;
         if (Array.isArray(raw)) {
           let sum = 0, maxVal = 0;
           const len = raw.length;
@@ -458,9 +473,7 @@
         }
         const hsl = parseHSLFromHex(bgDominant);
         const { theme, fineTuneHue, isMono } = resolveTheme(hsl, Boolean(cycle));
-        if (window.wallpaperPropertyListener?.applyUserProperties) {
-          window.wallpaperPropertyListener.applyUserProperties({ theme: { value: theme } });
-        }
+        applyPropsSafe({ theme: { value: theme } });
         const rawPresetPeak = DEFAULT_PEAK_PRESETS[theme] || DEFAULT_PEAK_PRESETS["nocturnal"];
         activeCompensatedPeak = rotateColorHue(rawPresetPeak, -fineTuneHue);
         setTimeout(() => {
@@ -472,25 +485,23 @@
         }, 100);
       },
       setCamera({ distance, autoRotate, rotateSpeed, angleY, angleX } = {}) {
-        if (!window.wallpaperPropertyListener?.applyUserProperties) return;
         const props = {};
         if (distance !== undefined) props.cameraDistance = { value: Number(distance) };
         if (autoRotate !== undefined) props.autoRotateEnabled = { value: Boolean(autoRotate) };
         if (rotateSpeed !== undefined) props.autoRotateSpeed = { value: Number(rotateSpeed) };
         if (angleY !== undefined) props.cameraAngleY = { value: Number(angleY) };
         if (angleX !== undefined) props.cameraAngleX = { value: Number(angleX) };
-        window.wallpaperPropertyListener.applyUserProperties(props);
+        applyPropsSafe(props);
       },
       setQuality(gridSize) {
-        if (!window.wallpaperPropertyListener?.applyUserProperties) return;
-        window.wallpaperPropertyListener.applyUserProperties({
+        applyPropsSafe({
           gridSize: { value: Number(gridSize) || 640 }
         });
       }
     };
   </script>
 
-  <!-- 原有 3D 地形渲染打包产物 -->
+  <!-- 3D 地形渲染打包产物 -->
   <script type="module" crossorigin src="./assets/index-CSU_B_T9.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-DgmMz9-g.css">
 </head>
