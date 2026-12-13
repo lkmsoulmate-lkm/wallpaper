@@ -34,7 +34,7 @@
       transition: opacity 0.4s ease, visibility 0.4s ease;
     }
 
-    /* 2. 鼠标漫游透明交互层（开启鼠标漫游时接管拖拽与滚轮） */
+    /* 2. 鼠标漫游透明交互层 */
     #wallpaperInteractionStage {
       position: fixed;
       inset: 0;
@@ -273,13 +273,13 @@
 </head>
 <body>
 
-  <!-- 1. 3D 音频可视化壁纸 iframe（请确保 src 指向你刚才那份壁纸 HTML 文件名） -->
+  <!-- 1. 3D 音频可视化壁纸 iframe -->
   <iframe id="wallpaperIframe" src="./wallpaper.html" allow="autoplay"></iframe>
 
   <!-- 2. 鼠标漫游透明交互接收层 -->
   <div id="wallpaperInteractionStage"></div>
 
-  <!-- 3. 壁纸镜头与画质调节控制台（与 wallpaper-engine.js 中的 ID 100% 对应） -->
+  <!-- 3. 壁纸镜头与画质调节控制台 -->
   <div id="wallpaperCtrlPanel">
     <div class="wp-panel-header">
       <span class="wp-panel-title">3D 音域回响控制台</span>
@@ -346,7 +346,7 @@
     <button class="dock-btn" id="wallpaperCtrlToggleBtn">镜头设置</button>
   </div>
 
-  <!-- 5. 引入主控模块 app.js，并绑定底部播放条交互 -->
+  <!-- 5. 从 ./js/ 目录引入主控模块 app.js -->
   <script type="module">
     import { audioEngine, fetchAndPlaySpxAudio, togglePlayPause } from './js/app.js';
 
@@ -365,12 +365,10 @@
       return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     }
 
-    // 播放 / 暂停按钮
     playPauseBtn.addEventListener('click', () => {
       togglePlayPause();
     });
 
-    // 输入歌曲 ID 加载并播放
     loadSongBtn.addEventListener('click', () => {
       const id = songIdInput.value.trim();
       if (!id) return;
@@ -386,7 +384,6 @@
       });
     });
 
-    // 同步按钮文字与进度条
     audioEngine.addEventListener('play', () => {
       playPauseBtn.innerText = '暂停';
     });
@@ -405,7 +402,6 @@
       }
     });
 
-    // 点击进度条跳转
     progressBar.addEventListener('click', (e) => {
       const dur = audioEngine.duration;
       if (!dur || !isFinite(dur)) return;

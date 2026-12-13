@@ -1,4 +1,4 @@
-import { audioEngine, audioCtx, analyserNode, realFreqData } from './js/audio-engine.js';
+import { audioEngine, audioCtx, analyserNode, realFreqData } from './audio-engine.js';
 
 let lastKickEnergy = 0;
 let lastMidEnergy = 0;

@@ -8,7 +8,7 @@ import {
   initVisualizer,
   initWallpaperInteractiveConsole,
   WallpaperController,
-} from './js/wallpaper-engine.js';
+} from './wallpaper-engine.js';
 
 const SPX_API_URL = 'https://wy.spx-care.cc/SPX';
 
