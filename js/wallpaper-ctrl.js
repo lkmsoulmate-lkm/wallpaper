@@ -62,49 +62,53 @@ export function fastVisualizerTick() {
   if (analyserNode && realFreqData) {
     analyserNode.getByteFrequencyData(realFreqData);
 
-    const output = new Array(128).fill(0);
+    const rawOutput = new Float32Array(128);
     let hasSignal = false;
 
     for (let i = 0; i < 128; i++) {
-      // 1. 原始归一化能量 (0.0 ~ 1.0)
       const raw = realFreqData[i] / 255;
       if (raw > 0.01) hasSignal = true;
 
-      // 2. 计算瞬态增量（只捕捉能量突然抬升的瞬间，过滤掉持续不变的闷响/底噪）
+      // 瞬态增量捕捉
       const delta = Math.max(0, raw - prevBins[i]);
-      prevBins[i] = raw * 0.85; // 快速衰减基线，确保下一拍还能触发差值
+      prevBins[i] = raw * 0.86;
 
-      // 3. 分频段增益补偿（中高频在自然音乐中能量远弱于低频，必须补偿才能在四周起波浪）
+      // 温和均衡的分频段增益（消除中高频单点爆刺）
       let bandGain = 1.0;
       if (i < 6) {
-        // 中心重低音区：适度收敛，防止中间顶成一个死包
-        bandGain = 0.72;
+        bandGain = 0.78;
       } else if (i < 32) {
-        // 中低频 & 人声律动区：加强起伏
-        bandGain = 1.35;
+        bandGain = 0.95;
       } else if (i < 80) {
-        // 中高频乐器区：显著提亮
-        bandGain = 1.95;
+        bandGain = 1.05;
       } else {
-        // 边缘高频泛音区：放大细腻波纹
-        bandGain = 2.6;
+        bandGain = 1.15;
       }
 
-      // 4. 混合「70% 瞬态冲击 + 30% 轮廓能量」，拉开峰谷落差
-      const targetVal = Math.pow(delta * 2.2 + raw * 0.35, 1.35) * bandGain;
+      // 适度提高指数压缩（1.55），让小毛刺压平、主波峰突出
+      const targetVal = Math.pow(delta * 1.6 + raw * 0.45, 1.55) * bandGain;
 
-      // 5. 快起快落包络（上升瞬间响应 85%，回落每帧衰减 28%，形成干脆的上下弹跳）
+      // 平滑起落包络
       if (targetVal > envelopeBins[i]) {
-        envelopeBins[i] = envelopeBins[i] * 0.15 + targetVal * 0.85;
+        envelopeBins[i] = envelopeBins[i] * 0.25 + targetVal * 0.75;
       } else {
-        envelopeBins[i] = envelopeBins[i] * 0.72;
+        envelopeBins[i] = envelopeBins[i] * 0.76;
       }
 
-      output[i] = Math.min(1.0, Math.max(0, envelopeBins[i])) * 0.85;
+      rawOutput[i] = Math.min(1.0, Math.max(0, envelopeBins[i]));
     }
 
     if (hasSignal) {
-      bridge.pushAudio(output);
+      // 核心：3 点空间邻域平滑 [0.25, 0.5, 0.25]，消除孤立细长尖刺，变成连绵起伏的山脊
+      const smoothedOutput = new Array(128).fill(0);
+      for (let i = 0; i < 128; i++) {
+        const left = i > 0 ? rawOutput[i - 1] : rawOutput[i];
+        const center = rawOutput[i];
+        const right = i < 127 ? rawOutput[i + 1] : rawOutput[i];
+        smoothedOutput[i] = (left * 0.25 + center * 0.5 + right * 0.25) * 0.72;
+      }
+
+      bridge.pushAudio(smoothedOutput);
     }
   }
 }
