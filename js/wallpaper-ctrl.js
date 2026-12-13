@@ -69,30 +69,29 @@ export function fastVisualizerTick() {
       const raw = realFreqData[i] / 255;
       if (raw > 0.01) hasSignal = true;
 
-      // 1. 慢速自适应「移动海平面」（约 0.5 秒窗口），用来抵消持续不落的静态低音/底噪
-      prevBins[i] = prevBins[i] * 0.92 + raw * 0.08;
+      // 1. 跟踪移动海平面（过滤持续低频底噪，保留节拍起伏）
+      prevBins[i] = prevBins[i] * 0.88 + raw * 0.12;
+      const dynamicPeak = Math.max(0, raw - prevBins[i] * 0.75);
 
-      // 2. 提取高出移动海平面的动态起伏量 + 保留 22% 基础体量（保证山脉丰满不贴地）
-      const dynamicPeak = Math.max(0, raw - prevBins[i] * 0.82);
-      const combined = dynamicPeak * 2.3 + raw * 0.22;
-
-      // 3. 分频段高度平衡（中心低频适度收敛防死顶，中高频充分抬升形成波浪）
-      let bandGain = 1.0;
-      if (i < 10) {
-        bandGain = 0.82; // 中心低频：有弹性地顶起金色主峰，拍过即落
-      } else if (i < 42) {
-        bandGain = 1.25; // 中频旋律：饱满起伏的次级山脊
+      // 2. 分频段温和权重（高音区不再过度放大，防止边缘乱刺和整体过曝）
+      let bandWeight = 1.0;
+      if (i < 8) {
+        bandWeight = 0.65; // 中心低频收敛，留出金橙色山尖的动态空间
+      } else if (i < 40) {
+        bandWeight = 0.85; // 中频主旋律波浪
       } else if (i < 85) {
-        bandGain = 1.55; // 中高频：外围流动波浪
+        bandWeight = 0.70; // 中高频平稳过渡
       } else {
-        bandGain = 1.85; // 边缘高频：清晰可见的动态波纹
+        bandWeight = 0.45; // 边缘高频自然收尾，形成暗紫深谷
       }
 
-      const targetVal = Math.pow(combined, 1.25) * bandGain;
+      // 3. 混合 65% 动态起伏 + 25% 轮廓，用 1.45 次幂拉开谷底与峰顶落差
+      const combined = dynamicPeak * 1.65 + raw * 0.25;
+      const targetVal = Math.pow(Math.min(1.0, combined), 1.45) * bandWeight;
 
-      // 4. 弹性起落包络（上升快 75%，回落顺滑 78%）
+      // 4. 顺滑弹性包络
       if (targetVal > envelopeBins[i]) {
-        envelopeBins[i] = envelopeBins[i] * 0.25 + targetVal * 0.75;
+        envelopeBins[i] = envelopeBins[i] * 0.30 + targetVal * 0.70;
       } else {
         envelopeBins[i] = envelopeBins[i] * 0.78;
       }
@@ -101,17 +100,17 @@ export function fastVisualizerTick() {
     }
 
     if (hasSignal) {
-      // 5 点温和空间平滑：保留连绵波浪形态，同时不把高度抹平
-      const kernel = [0.1, 0.22, 0.36, 0.22, 0.1];
+      // 9 点宽核平滑 + 全局 0.48 比例缩放到 HTML 引擎的最佳动态区间
+      const kernel = [0.04, 0.08, 0.12, 0.16, 0.20, 0.16, 0.12, 0.08, 0.04];
       const smoothedOutput = new Array(128).fill(0);
 
       for (let i = 0; i < 128; i++) {
         let acc = 0;
-        for (let k = -2; k <= 2; k++) {
+        for (let k = -4; k <= 4; k++) {
           const idx = Math.max(0, Math.min(127, i + k));
-          acc += rawOutput[idx] * kernel[k + 2];
+          acc += rawOutput[idx] * kernel[k + 4];
         }
-        smoothedOutput[i] = Math.min(1.0, acc * 0.92);
+        smoothedOutput[i] = Math.min(0.65, acc * 0.48);
       }
 
       bridge.pushAudio(smoothedOutput);
