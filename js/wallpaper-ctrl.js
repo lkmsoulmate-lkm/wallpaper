@@ -66,41 +66,40 @@ export function fastVisualizerTick() {
     let hasSignal = false;
 
     for (let i = 0; i < 128; i++) {
+      // 超出中内圈范围（i >= 56）直接归零，让外围保持深邃暗色海面留白
+      if (i >= 56) {
+        envelopeBins[i] = 0;
+        prevBins[i] = 0;
+        continue;
+      }
+
       const raw = realFreqData[i] / 255;
       if (raw > 0.01) hasSignal = true;
 
-      // 1. 跟踪移动海平面（过滤持续低频底噪，保留节拍起伏）
-      prevBins[i] = prevBins[i] * 0.88 + raw * 0.12;
-      const dynamicPeak = Math.max(0, raw - prevBins[i] * 0.75);
+      // 1. 跟踪移动海平面，过滤持续静态底噪
+      prevBins[i] = prevBins[i] * 0.86 + raw * 0.14;
+      const dynamicPeak = Math.max(0, raw - prevBins[i] * 0.72);
 
-      // 2. 分频段温和权重（高音区不再过度放大，防止边缘乱刺和整体过曝）
-      let bandWeight = 1.0;
-      if (i < 8) {
-        bandWeight = 0.65; // 中心低频收敛，留出金橙色山尖的动态空间
-      } else if (i < 40) {
-        bandWeight = 0.85; // 中频主旋律波浪
-      } else if (i < 85) {
-        bandWeight = 0.70; // 中高频平稳过渡
-      } else {
-        bandWeight = 0.45; // 边缘高频自然收尾，形成暗紫深谷
-      }
+      // 2. 径向聚光衰减窗口：中心饱满、向外平滑收束到 0
+      const radialFalloff = Math.pow(1 - i / 56, 1.65);
 
-      // 3. 混合 65% 动态起伏 + 25% 轮廓，用 1.45 次幂拉开谷底与峰顶落差
-      const combined = dynamicPeak * 1.65 + raw * 0.25;
-      const targetVal = Math.pow(Math.min(1.0, combined), 1.45) * bandWeight;
+      // 3. 混合动态起伏与轮廓，中心稍微收敛防止死顶，中环形成主波浪带
+      const ringBoost = i < 6 ? 0.78 : 1.05;
+      const combined = dynamicPeak * 1.75 + raw * 0.24;
+      const targetVal = Math.pow(Math.min(1.0, combined), 1.4) * radialFalloff * ringBoost;
 
-      // 4. 顺滑弹性包络
+      // 4. 顺滑弹性起落包络
       if (targetVal > envelopeBins[i]) {
-        envelopeBins[i] = envelopeBins[i] * 0.30 + targetVal * 0.70;
+        envelopeBins[i] = envelopeBins[i] * 0.28 + targetVal * 0.72;
       } else {
-        envelopeBins[i] = envelopeBins[i] * 0.78;
+        envelopeBins[i] = envelopeBins[i] * 0.76;
       }
 
       rawOutput[i] = Math.min(1.0, Math.max(0, envelopeBins[i]));
     }
 
     if (hasSignal) {
-      // 9 点宽核平滑 + 全局 0.48 比例缩放到 HTML 引擎的最佳动态区间
+      // 9 点宽核平滑，形成连绵起伏的岛屿山脉波浪
       const kernel = [0.04, 0.08, 0.12, 0.16, 0.20, 0.16, 0.12, 0.08, 0.04];
       const smoothedOutput = new Array(128).fill(0);
 
@@ -110,7 +109,7 @@ export function fastVisualizerTick() {
           const idx = Math.max(0, Math.min(127, i + k));
           acc += rawOutput[idx] * kernel[k + 4];
         }
-        smoothedOutput[i] = Math.min(0.65, acc * 0.48);
+        smoothedOutput[i] = Math.min(0.68, acc * 0.56);
       }
 
       bridge.pushAudio(smoothedOutput);
