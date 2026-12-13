@@ -66,7 +66,6 @@ export function fastVisualizerTick() {
     let hasSignal = false;
 
     for (let i = 0; i < 128; i++) {
-      // 超出中内圈范围（i >= 56）直接归零，让外围保持深邃暗色海面留白
       if (i >= 56) {
         envelopeBins[i] = 0;
         prevBins[i] = 0;
@@ -76,30 +75,31 @@ export function fastVisualizerTick() {
       const raw = realFreqData[i] / 255;
       if (raw > 0.01) hasSignal = true;
 
-      // 1. 跟踪移动海平面，过滤持续静态底噪
-      prevBins[i] = prevBins[i] * 0.86 + raw * 0.14;
-      const dynamicPeak = Math.max(0, raw - prevBins[i] * 0.72);
+      // 1. 较快的移动基线跟踪，进一步剥离持续闷响低音
+      prevBins[i] = prevBins[i] * 0.80 + raw * 0.20;
+      const dynamicPeak = Math.max(0, raw - prevBins[i] * 0.78);
 
-      // 2. 径向聚光衰减窗口：中心饱满、向外平滑收束到 0
-      const radialFalloff = Math.pow(1 - i / 56, 1.65);
+      // 2. 中心凹陷压制包络：i=0 处衰减到 0.28，i=10 左右恢复到 1.0，彻底治好正中心死顶
+      const centerDip = i < 12 ? 0.28 + 0.72 * Math.sin((i / 12) * (Math.PI / 2)) : 1.0;
 
-      // 3. 混合动态起伏与轮廓，中心稍微收敛防止死顶，中环形成主波浪带
-      const ringBoost = i < 6 ? 0.78 : 1.05;
-      const combined = dynamicPeak * 1.75 + raw * 0.24;
-      const targetVal = Math.pow(Math.min(1.0, combined), 1.4) * radialFalloff * ringBoost;
+      // 3. 外围聚光衰减
+      const radialFalloff = Math.pow(1 - i / 56, 1.55);
 
-      // 4. 顺滑弹性起落包络
+      // 4. 降低静态 raw 占比（从 0.24 降到 0.10），让地形随节拍上下落差更明显
+      const combined = dynamicPeak * 2.1 + raw * 0.10;
+      const targetVal = Math.pow(Math.min(1.0, combined), 1.35) * centerDip * radialFalloff;
+
+      // 5. 利落起落包络
       if (targetVal > envelopeBins[i]) {
-        envelopeBins[i] = envelopeBins[i] * 0.28 + targetVal * 0.72;
+        envelopeBins[i] = envelopeBins[i] * 0.25 + targetVal * 0.75;
       } else {
-        envelopeBins[i] = envelopeBins[i] * 0.76;
+        envelopeBins[i] = envelopeBins[i] * 0.72;
       }
 
       rawOutput[i] = Math.min(1.0, Math.max(0, envelopeBins[i]));
     }
 
     if (hasSignal) {
-      // 9 点宽核平滑，形成连绵起伏的岛屿山脉波浪
       const kernel = [0.04, 0.08, 0.12, 0.16, 0.20, 0.16, 0.12, 0.08, 0.04];
       const smoothedOutput = new Array(128).fill(0);
 
@@ -109,7 +109,7 @@ export function fastVisualizerTick() {
           const idx = Math.max(0, Math.min(127, i + k));
           acc += rawOutput[idx] * kernel[k + 4];
         }
-        smoothedOutput[i] = Math.min(0.68, acc * 0.56);
+        smoothedOutput[i] = Math.min(0.65, acc * 0.58);
       }
 
       bridge.pushAudio(smoothedOutput);
