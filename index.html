@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>音域回响 · Sonic Topography</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    #root { width: 100%; height: 100%; }
+    #root canvas {
+      transition: filter 1.2s cubic-bezier(0.25, 1, 0.5, 1) !important;
+      will-change: filter;
+    }
+  </style>
+  <script>
+    let isWallpaperRenderPaused = false;
+    const originalRAF = window.requestAnimationFrame.bind(window);
+    const pendingRAFCallbacks = new Set();
+
+    window.requestAnimationFrame = function(callback) {
+      if (isWallpaperRenderPaused) {
+        pendingRAFCallbacks.add(callback);
+        return -1;
+      }
+      return originalRAF(callback);
+    };
+
+    window.__mediaState = {
+      title: '', artist: '', thumbnail: '', isPlaying: true, position: 0, duration: 0, _callbacks: []
+    };
+    window.__notifyMediaChange = function() {
+      window.__mediaState._callbacks.forEach(function(cb) { cb(window.__mediaState); });
+    };
+
+    window.wallpaperPropertyListener = {
+      applyUserProperties: function(properties) {}
+    };
+
+    const injectProperties = () => {
+      if (window.wallpaperPropertyListener && typeof window.wallpaperPropertyListener.applyUserProperties === 'function') {
+        const fullProps = {
+          gridSize: { value: 320 },
+          rain: { value: true }, 
+          enable_rain: { value: true }, 
+          droplets: { value: true }, 
+          particles: { value: true },
+          density: { value: 8.0 }, 
+          intensity: { value: 8.0 }, 
+          speed: { value: 3.5 }, 
+          particle_count: { value: 6000 },
+          ripple_intensity: { value: 6 }, 
+          ripple_frequency: { value: 5.5 }, 
+          interactive: { value: true }, 
+          audio: { value: true },
+          amplitude: { value: 6.0 },
+          audio_intensity: { value: 3.8 },
+          audio_response: { value: 5.0 },
+          displacement: { value: 3.2 },
+          bass_boost: { value: 3.0 },
+          audioIntensity: { value: 1.6 },
+          responseRange: { value: 2.5 },
+          peakColorEnabled: { value: true }, 
+          peakColorIntensity: { value: 0.05 },
+          pulseEnabled: { value: true }, 
+          pulseSensitivity: { value: 0.08 }, 
+          pulseCooldown: { value: 6 },
+          meteorEnabled: { value: true }, 
+          enable_meteor: { value: true }, 
+          meteor: { value: true },
+          meteorSensitivity: { value: 0.06 }, 
+          meteor_sensitivity: { value: 0.06 }, 
+          meteorCooldown: { value: 1 }, 
+          meteorClickEnabled: { value: true },
+          idleWaveEnabled: { value: true }, 
+          idleWaveDebounce: { value: 1.2 }, 
+          idleWaveFadeDuration: { value: 1.5 }, 
+          themeCycleInterval: { value: 60 },
+          showPlayerController: { value: false }, 
+          showAlbumCover: { value: false },
+          cameraDistance: { value: 75 }, 
+          cameraAngleY: { value: 28 }, 
+          cameraAngleX: { value: 120 }, 
+          autoRotateEnabled: { value: false }, 
+          autoRotateSpeed: { value: 6 }
+        };
+        window.wallpaperPropertyListener.applyUserProperties(fullProps);
+      }
+    };
+
+    setTimeout(injectProperties, 50);
+
+    let registeredAudioCallback = null;
+    window.wallpaperRegisterAudioListener = function(callback) {
+      registeredAudioCallback = callback;
+    };
+
+    function parseHSLFromHex(hex) {
+      let c = String(hex || '#ffffff').replace('#', '');
+      if (c.length === 3) c = c.split('').map(x => x + x).join('');
+      const r = parseInt(c.substr(0, 2), 16) / 255;
+      const g = parseInt(c.substr(2, 2), 16) / 255;
+      const b = parseInt(c.substr(4, 2), 16) / 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      let h = 0, s = 0, l = (max + min) / 2;
+      if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        switch (max) {
+          case r: h = ((g - b) / d + (g < b ? 6 : 0)) * 60; break;
+          case g: h = ((b - r) / d + 2) * 60; break;
+          case b: h = ((r - g) / d + 4) * 60; break;
+        }
+      }
+      return { h: Math.round(h), s, l };
+    }
+
+    const THEME_HUES = [
+      { id: "ember-fire", hue: 20 }, 
+      { id: "golden-hour", hue: 45 }, 
+      { id: "cyber-forest", hue: 130 },
+      { id: "mint-fresh", hue: 160 }, 
+      { id: "teal-depth", hue: 180 }, 
+      { id: "arctic-aurora", hue: 195 },
+      { id: "ocean-deep", hue: 220 }, 
+      { id: "nocturnal", hue: 260 },
+      { id: "lavender-dream", hue: 280 },
+      { id: "neon-tokyo", hue: 310 }, 
+      { id: "cherry-blossom", hue: 335 }, 
+      { id: "coral-mirage", hue: 350 },
+      { id: "crimson-sunset", hue: 5 }
+    ];
+
+    const DEFAULT_PEAK_PRESETS = {
+    "nocturnal": [0.5, 0.275, 0.025],
+    "ocean-deep": [0.5, 0.375, 0.05],
+    "arctic-aurora": [0.5, 0.125, 0.175],
+    "cyber-forest": [0.5, 0.1, 0.25],
+    "golden-hour": [0.1, 0.25, 0.5],
+    "ember-fire": [0.05, 0.2, 0.5],
+    "crimson-sunset": [0.05, 0.45, 0.35],
+    "coral-mirage": [0.05, 0.35, 0.5],
+    "neon-tokyo": [0.475, 0.5, 0.075],
+    "minimal-monochrome": [0.5, 0.5, 0.5],
+    "teal-depth": [0.5, 0.225, 0.075],
+    "lavender-dream": [0.5, 0.4, 0.125],
+    "cherry-blossom": [0.125, 0.45, 0.275],
+    "copper-forge": [0.15, 0.325, 0.175],
+    "mint-fresh": [0.5, 0.15, 0.275]
+    };
+
+    function rotateColorHue(rgb, deg) {
+      const rad = (deg * Math.PI) / 180;
+      const cosA = Math.cos(rad);
+      const sinA = Math.sin(rad);
+      const [r, g, b] = rgb;
+      
+      const nR = r * (0.213 + cosA * 0.787 - sinA * 0.213) +
+                 g * (0.715 - cosA * 0.715 - sinA * 0.715) +
+                 b * (0.072 - cosA * 0.072 + sinA * 0.928);
+                 
+      const nG = r * (0.213 - cosA * 0.213 + sinA * 0.143) +
+                 g * (0.715 + cosA * 0.285 + sinA * 0.140) +
+                 b * (0.072 - cosA * 0.072 - sinA * 0.283);
+                 
+      const nB = r * (0.213 - cosA * 0.213 - sinA * 0.787) +
+                 g * (0.715 - cosA * 0.715 + sinA * 0.715) +
+                 b * (0.072 + cosA * 0.928 + sinA * 0.072);
+
+      return [
+        Math.max(0, Math.min(1, nR)),
+        Math.max(0, Math.min(1, nG)),
+        Math.max(0, Math.min(1, nB))
+      ];
+    }
+
+    function resolveTheme(hsl, isDynamicCycle = false) {
+      if (isDynamicCycle) return { theme: "cycle", fineTuneHue: 0, isMono: false };
+      if (hsl.s < 0.12 || hsl.l < 0.08 || hsl.l > 0.94) return { theme: "monochrome", fineTuneHue: 0, isMono: true };
+      let bestTheme = "nocturnal", minDiff = 360, basePresetHue = 260;
+      for (const t of THEME_HUES) {
+        let diff = Math.abs(t.hue - hsl.h);
+        if (diff > 180) diff = 360 - diff;
+        if (diff < minDiff) { minDiff = diff; bestTheme = t.id; basePresetHue = t.hue; }
+      }
+      let fineTuneHue = hsl.h - basePresetHue;
+      if (fineTuneHue > 180) fineTuneHue -= 360;
+      if (fineTuneHue < -180) fineTuneHue += 360;
+      return { theme: bestTheme, fineTuneHue, isMono: false };
+    }
+
+    let activeCompensatedPeak = null;
+
+    const hookWebGLContext = (gl) => {
+      if (!gl || gl.__colorHooked) return;
+      gl.__colorHooked = true;
+
+      const origGetUniformLocation = gl.getUniformLocation;
+      const origUniform3f = gl.uniform3f;
+      const origUniform3fv = gl.uniform3fv;
+      const uniformMap = new Map();
+
+      gl.getUniformLocation = function(program, name) {
+        const loc = origGetUniformLocation.apply(this, arguments);
+        if (loc && typeof name === 'string') {
+          uniformMap.set(loc, name);
+        }
+        return loc;
+      };
+
+      gl.uniform3f = function(loc, r, g, b) {
+        if (activeCompensatedPeak && loc && uniformMap.get(loc) === 'uPeakColor') {
+          return origUniform3f.call(this, loc, activeCompensatedPeak[0], activeCompensatedPeak[1], activeCompensatedPeak[2]);
+        }
+        return origUniform3f.apply(this, arguments);
+      };
+
+      gl.uniform3fv = function(loc, val, ...rest) {
+        if (activeCompensatedPeak && loc && uniformMap.get(loc) === 'uPeakColor') {
+          return origUniform3fv.call(this, loc, activeCompensatedPeak, ...rest);
+        }
+        return origUniform3fv.apply(this, arguments);
+      };
+    };
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+      const ctx = origGetContext.call(this, type, ...args);
+      if (type === 'webgl' || type === 'webgl2') {
+        hookWebGLContext(ctx);
+      }
+      return ctx;
+    };
+
+    let tailSmoothWeight = 1.0;
+    const ZERO_ARRAY = new Array(128).fill(0);
+
+    window.addEventListener('message', function(e) {
+      if (!e.data) return;
+
+      if (e.data.type === 'PAUSE_RENDER') {
+        isWallpaperRenderPaused = true;
+        tailSmoothWeight = 0;
+        if (typeof registeredAudioCallback === 'function') {
+          registeredAudioCallback(ZERO_ARRAY);
+        }
+        return;
+      }
+
+      if (e.data.type === 'RESUME_RENDER') {
+        if (isWallpaperRenderPaused) {
+          isWallpaperRenderPaused = false;
+          tailSmoothWeight = 1.0;
+          const callbacks = Array.from(pendingRAFCallbacks);
+          pendingRAFCallbacks.clear();
+          callbacks.forEach(cb => originalRAF(cb));
+        }
+        return;
+      }
+
+      if (e.data.type === 'WE_AUDIO') {
+        if (isWallpaperRenderPaused) return;
+        if (typeof registeredAudioCallback === 'function') {
+          const raw = e.data.data;
+          if (Array.isArray(raw)) {
+            let sum = 0, maxVal = 0;
+            const len = raw.length;
+            for (let i = 0; i < len; i++) {
+              const v = raw[i];
+              sum += v;
+              if (v > maxVal) maxVal = v;
+            }
+            const avg = sum / len;
+
+            if (avg < 0.015 && maxVal < 0.04) {
+              tailSmoothWeight *= 0.82;
+              if (tailSmoothWeight < 0.01) {
+                tailSmoothWeight = 0;
+                registeredAudioCallback(ZERO_ARRAY);
+                return;
+              }
+              registeredAudioCallback(raw.map(v => v * tailSmoothWeight));
+              return;
+            }
+
+            tailSmoothWeight = 1.0;
+            registeredAudioCallback(raw);
+          } else {
+            registeredAudioCallback(raw);
+          }
+        }
+        return;
+      }
+
+      if (e.data.type === 'MEDIA_UPDATE') {
+        Object.assign(window.__mediaState, e.data.data);
+        window.__notifyMediaChange();
+        if (window.__mediaState.isPlaying === false) {
+          tailSmoothWeight = 0;
+          if (typeof registeredAudioCallback === 'function') {
+            registeredAudioCallback(ZERO_ARRAY);
+          }
+        }
+        return;
+      }
+
+      if (e.data.type === 'THEME_COLORS_UPDATE') {
+        const { accentColor, averageColor, baseColor, targetColors, cycle } = e.data.data || {};
+        let bgDominant = (targetColors && targetColors[0]) || accentColor || baseColor || averageColor || '#7b68ee';
+
+        if (typeof bgDominant === 'string' && bgDominant.startsWith('rgb')) {
+          const rgbNums = bgDominant.match(/\d+/g);
+          if (rgbNums && rgbNums.length >= 3) {
+            bgDominant = '#' + ((1 << 24) + (parseInt(rgbNums[0]) << 16) + (parseInt(rgbNums[1]) << 8) + parseInt(rgbNums[2])).toString(16).slice(1);
+          }
+        }
+
+        const hsl = parseHSLFromHex(bgDominant);
+        const { theme, fineTuneHue, isMono } = resolveTheme(hsl, Boolean(cycle));
+
+        if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.applyUserProperties) {
+          window.wallpaperPropertyListener.applyUserProperties({
+            theme: { value: theme }
+          });
+        }
+
+        const rawPresetPeak = DEFAULT_PEAK_PRESETS[theme] || DEFAULT_PEAK_PRESETS["nocturnal"];
+        activeCompensatedPeak = rotateColorHue(rawPresetPeak, -fineTuneHue);
+
+        setTimeout(() => {
+          const canvas = document.querySelector('#root canvas');
+          if (!canvas) return;
+          if (isMono) {
+            canvas.style.filter = 'grayscale(100%) contrast(1.1)';
+          } else if (theme === 'cycle') {
+            canvas.style.filter = 'none';
+          } else {
+            canvas.style.filter = `hue-rotate(${fineTuneHue}deg) saturate(1.25)`;
+          }
+        }, 100);
+        return;
+      }
+
+      if (e.data.type === 'CAMERA_CONFIG') {
+        if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.applyUserProperties) {
+          const props = {};
+          if (e.data.distance !== undefined) {
+            props.cameraDistance = { value: Number(e.data.distance) };
+          }
+          if (e.data.autoRotate !== undefined) {
+            props.autoRotateEnabled = { value: Boolean(e.data.autoRotate) };
+          }
+          if (e.data.rotateSpeed !== undefined) {
+            props.autoRotateSpeed = { value: Number(e.data.rotateSpeed) };
+          }
+          if (e.data.angleY !== undefined) {
+            props.cameraAngleY = { value: Number(e.data.angleY) };
+          }
+          if (e.data.angleX !== undefined) {
+            props.cameraAngleX = { value: Number(e.data.angleX) };
+          }
+          window.wallpaperPropertyListener.applyUserProperties(props);
+        }
+        return;
+      }
+
+      if (e.data.type === 'QUALITY_CONFIG') {
+        if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.applyUserProperties) {
+          const targetSize = Number(e.data.gridSize) || 320;
+          window.wallpaperPropertyListener.applyUserProperties({
+            gridSize: { value: targetSize }
+          });
+        }
+        return;
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        window.parent.postMessage({ type: 'WALLPAPER_READY' }, '*');
+      } catch (_) {}
+    });
+  </script>
+  <script type="module" crossorigin src="./assets/index-CSU_B_T9.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DgmMz9-g.css">
+</head>
+<body>
+  <div id="root"></div>
+</body>
+</html>
