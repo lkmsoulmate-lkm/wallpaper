@@ -16,7 +16,6 @@
       user-select: none;
     }
 
-    /* 1. 3D 地形画布全屏底层 */
     #root {
       position: fixed;
       inset: 0;
@@ -29,7 +28,6 @@
       will-change: filter;
     }
 
-    /* 2. 鼠标漫游透明交互接收层 */
     #wallpaperInteractionStage {
       position: fixed;
       inset: 0;
@@ -40,7 +38,6 @@
       cursor: default;
     }
 
-    /* 3. 悬浮壁纸控制台面板 */
     #wallpaperCtrlPanel {
       position: fixed;
       right: 28px;
@@ -112,7 +109,6 @@
     .wp-action-btn:hover { background: rgba(255, 255, 255, 0.15); }
     .wp-tip { font-size: 0.7rem; color: rgba(255, 255, 255, 0.45); line-height: 1.4; }
 
-    /* 4. 底部悬浮播放控制栏 */
     .bottom-dock {
       position: fixed;
       bottom: 20px;
@@ -185,20 +181,8 @@
     }
   </style>
 
-  <!-- 壁纸核心运行时、属性缓存重放与 WebGL 着色器钩子 -->
+  <!-- 完全保留原版 wallpaperPropertyListener 结构，保证 3D 引擎正常初始化 -->
   <script>
-    let isWallpaperRenderPaused = false;
-    const originalRAF = window.requestAnimationFrame.bind(window);
-    const pendingRAFCallbacks = new Set();
-
-    window.requestAnimationFrame = function(callback) {
-      if (isWallpaperRenderPaused) {
-        pendingRAFCallbacks.add(callback);
-        return -1;
-      }
-      return originalRAF(callback);
-    };
-
     window.__mediaState = {
       title: '', artist: '', thumbnail: '', isPlaying: true, position: 0, duration: 0, _callbacks: []
     };
@@ -206,72 +190,69 @@
       window.__mediaState._callbacks.forEach(function(cb) { cb(window.__mediaState); });
     };
 
-    // 缓存所有下发过的属性，等壁纸内核真正挂载后自动重放，防止模块异步加载导致初始属性丢失
-    const cachedWallpaperProps = {
-      gridSize: { value: 640 },
-      rain: { value: true },
-      enable_rain: { value: true },
-      droplets: { value: true },
-      particles: { value: true },
-      density: { value: 8.0 },
-      intensity: { value: 8.0 },
-      speed: { value: 3.5 },
-      particle_count: { value: 6000 },
-      ripple_intensity: { value: 6 },
-      ripple_frequency: { value: 5.5 },
-      interactive: { value: true },
-      audio: { value: true },
-      amplitude: { value: 6.0 },
-      audio_intensity: { value: 3.8 },
-      audio_response: { value: 5.0 },
-      displacement: { value: 3.2 },
-      bass_boost: { value: 3.0 },
-      audioIntensity: { value: 1.6 },
-      responseRange: { value: 2.5 },
-      peakColorEnabled: { value: true },
-      peakColorIntensity: { value: 0.05 },
-      pulseEnabled: { value: true },
-      pulseSensitivity: { value: 0.08 },
-      pulseCooldown: { value: 6 },
-      meteorEnabled: { value: true },
-      enable_meteor: { value: true },
-      meteor: { value: true },
-      meteorSensitivity: { value: 0.06 },
-      meteor_sensitivity: { value: 0.06 },
-      meteorCooldown: { value: 1 },
-      meteorClickEnabled: { value: true },
-      idleWaveEnabled: { value: true },
-      idleWaveDebounce: { value: 1.2 },
-      idleWaveFadeDuration: { value: 1.5 },
-      themeCycleInterval: { value: 60 },
-      showPlayerController: { value: false },
-      showAlbumCover: { value: false },
-      cameraDistance: { value: 80 },
-      cameraAngleY: { value: 28 },
-      cameraAngleX: { value: 48 },
-      autoRotateEnabled: { value: false },
-      autoRotateSpeed: { value: 6 }
+    window.wallpaperPropertyListener = {
+      applyUserProperties: function(properties) {}
     };
 
-    let _realApplyUserProperties = null;
-    window.wallpaperPropertyListener = {
-      get applyUserProperties() {
-        return _realApplyUserProperties || function(props) {
-          Object.assign(cachedWallpaperProps, props);
+    const injectProperties = () => {
+      if (window.wallpaperPropertyListener && typeof window.wallpaperPropertyListener.applyUserProperties === 'function') {
+        const fullProps = {
+          gridSize: { value: 320 },
+          rain: { value: true },
+          enable_rain: { value: true },
+          droplets: { value: true },
+          particles: { value: true },
+          density: { value: 8.0 },
+          intensity: { value: 8.0 },
+          speed: { value: 3.5 },
+          particle_count: { value: 6000 },
+          ripple_intensity: { value: 6 },
+          ripple_frequency: { value: 5.5 },
+          interactive: { value: true },
+          audio: { value: true },
+          amplitude: { value: 6.0 },
+          audio_intensity: { value: 3.8 },
+          audio_response: { value: 5.0 },
+          displacement: { value: 3.2 },
+          bass_boost: { value: 3.0 },
+          audioIntensity: { value: 1.6 },
+          responseRange: { value: 2.5 },
+          peakColorEnabled: { value: true },
+          peakColorIntensity: { value: 0.05 },
+          pulseEnabled: { value: true },
+          pulseSensitivity: { value: 0.08 },
+          pulseCooldown: { value: 6 },
+          meteorEnabled: { value: true },
+          enable_meteor: { value: true },
+          meteor: { value: true },
+          meteorSensitivity: { value: 0.06 },
+          meteor_sensitivity: { value: 0.06 },
+          meteorCooldown: { value: 1 },
+          meteorClickEnabled: { value: true },
+          idleWaveEnabled: { value: true },
+          idleWaveDebounce: { value: 1.2 },
+          idleWaveFadeDuration: { value: 1.5 },
+          themeCycleInterval: { value: 60 },
+          showPlayerController: { value: false },
+          showAlbumCover: { value: false },
+          cameraDistance: { value: 75 },
+          cameraAngleY: { value: 28 },
+          cameraAngleX: { value: 48 },
+          autoRotateEnabled: { value: false },
+          autoRotateSpeed: { value: 6 }
         };
-      },
-      set applyUserProperties(fn) {
-        _realApplyUserProperties = fn;
-        if (typeof fn === 'function') {
-          setTimeout(() => fn({ ...cachedWallpaperProps }), 0);
-        }
+        window.wallpaperPropertyListener.applyUserProperties(fullProps);
       }
     };
+
+    // 分三次延迟注入，确保无论 JS 加载快慢都能吃到配置
+    setTimeout(injectProperties, 100);
+    setTimeout(injectProperties, 500);
+    setTimeout(injectProperties, 1200);
 
     let registeredAudioCallback = null;
     window.wallpaperRegisterAudioListener = function(callback) {
       registeredAudioCallback = callback;
-      console.log('[SPX Bridge] 壁纸音频监听器已成功注册');
     };
 
     function parseHSLFromHex(hex) {
@@ -403,32 +384,16 @@
     let tailSmoothWeight = 1.0;
     const ZERO_ARRAY = new Array(128).fill(0);
 
-    function applyPropsSafe(props) {
-      Object.assign(cachedWallpaperProps, props);
-      if (typeof _realApplyUserProperties === 'function') {
-        _realApplyUserProperties(props);
-      }
-    }
-
+    // 同页面直连桥接器（不冻结 requestAnimationFrame，保证 3D 场景始终活跃）
     window.__SPX_WALLPAPER_BRIDGE__ = {
       pauseRender() {
-        isWallpaperRenderPaused = true;
         tailSmoothWeight = 0;
         if (typeof registeredAudioCallback === 'function') registeredAudioCallback(ZERO_ARRAY);
       },
       resumeRender() {
-        if (isWallpaperRenderPaused) {
-          isWallpaperRenderPaused = false;
-          tailSmoothWeight = 1.0;
-          const callbacks = Array.from(pendingRAFCallbacks);
-          pendingRAFCallbacks.clear();
-          callbacks.forEach(cb => originalRAF(cb));
-        }
+        tailSmoothWeight = 1.0;
       },
       pushAudio(raw) {
-        if (isWallpaperRenderPaused) {
-          this.resumeRender();
-        }
         if (typeof registeredAudioCallback !== 'function') return;
         if (Array.isArray(raw)) {
           let sum = 0, maxVal = 0;
@@ -473,7 +438,7 @@
         }
         const hsl = parseHSLFromHex(bgDominant);
         const { theme, fineTuneHue, isMono } = resolveTheme(hsl, Boolean(cycle));
-        applyPropsSafe({ theme: { value: theme } });
+        window.wallpaperPropertyListener?.applyUserProperties?.({ theme: { value: theme } });
         const rawPresetPeak = DEFAULT_PEAK_PRESETS[theme] || DEFAULT_PEAK_PRESETS["nocturnal"];
         activeCompensatedPeak = rotateColorHue(rawPresetPeak, -fineTuneHue);
         setTimeout(() => {
@@ -485,34 +450,31 @@
         }, 100);
       },
       setCamera({ distance, autoRotate, rotateSpeed, angleY, angleX } = {}) {
+        if (!window.wallpaperPropertyListener?.applyUserProperties) return;
         const props = {};
         if (distance !== undefined) props.cameraDistance = { value: Number(distance) };
         if (autoRotate !== undefined) props.autoRotateEnabled = { value: Boolean(autoRotate) };
         if (rotateSpeed !== undefined) props.autoRotateSpeed = { value: Number(rotateSpeed) };
         if (angleY !== undefined) props.cameraAngleY = { value: Number(angleY) };
         if (angleX !== undefined) props.cameraAngleX = { value: Number(angleX) };
-        applyPropsSafe(props);
+        window.wallpaperPropertyListener.applyUserProperties(props);
       },
       setQuality(gridSize) {
-        applyPropsSafe({
-          gridSize: { value: Number(gridSize) || 640 }
+        if (!window.wallpaperPropertyListener?.applyUserProperties) return;
+        window.wallpaperPropertyListener.applyUserProperties({
+          gridSize: { value: Number(gridSize) || 320 }
         });
       }
     };
   </script>
 
-  <!-- 3D 地形渲染打包产物 -->
   <script type="module" crossorigin src="./assets/index-CSU_B_T9.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-DgmMz9-g.css">
 </head>
 <body>
-  <!-- 3D 地形画布容器 -->
   <div id="root"></div>
-
-  <!-- 鼠标漫游透明交互层 -->
   <div id="wallpaperInteractionStage"></div>
 
-  <!-- 壁纸镜头与画质控制台 -->
   <div id="wallpaperCtrlPanel">
     <div class="wp-panel-header">
       <span class="wp-panel-title">3D 音域回响控制台</span>
@@ -522,7 +484,7 @@
     <div class="wp-ctrl-group">
       <div class="wp-ctrl-label-row">
         <span>地形网格精度</span>
-        <span class="wp-ctrl-val" id="wpQualityValText">640 极高</span>
+        <span class="wp-ctrl-val" id="wpQualityValText">320 标准</span>
       </div>
       <div class="wp-quality-grid">
         <button class="wp-quality-btn" data-size="120">120 省电</button>
@@ -537,9 +499,9 @@
     <div class="wp-ctrl-group">
       <div class="wp-ctrl-label-row">
         <span>镜头焦距 (远近)</span>
-        <span class="wp-ctrl-val" id="wpZoomValText">80</span>
+        <span class="wp-ctrl-val" id="wpZoomValText">75</span>
       </div>
-      <input type="range" id="wpZoomSlider" class="wp-slider" min="30" max="130" step="1" value="80" />
+      <input type="range" id="wpZoomSlider" class="wp-slider" min="30" max="130" step="1" value="75" />
     </div>
 
     <div class="wp-ctrl-group">
@@ -559,7 +521,6 @@
     <div class="wp-tip">提示：开启“鼠标漫游”后，可在屏幕任意处左键拖拽旋转视角、滚轮缩放、或按 W/A/S/D 飞行。</div>
   </div>
 
-  <!-- 底部悬浮播放条 -->
   <div class="bottom-dock">
     <div class="song-id-box">
       <input type="text" id="songIdInput" class="song-id-input" value="3339460430" placeholder="网易云歌曲 ID" />
@@ -579,7 +540,6 @@
     <button class="dock-btn" id="wallpaperCtrlToggleBtn">镜头设置</button>
   </div>
 
-  <!-- 引入 ./js/app.js 主控脚本 -->
   <script type="module">
     import { audioEngine, fetchAndPlaySpxAudio, togglePlayPause } from './js/app.js';
 
