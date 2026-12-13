@@ -181,7 +181,7 @@
     }
   </style>
 
-  <!-- 完全保留原版 wallpaperPropertyListener 结构，保证 3D 引擎正常初始化 -->
+  <!-- 壁纸核心运行时、动态取色适配与 WebGL 着色器钩子 -->
   <script>
     window.__mediaState = {
       title: '', artist: '', thumbnail: '', isPlaying: true, position: 0, duration: 0, _callbacks: []
@@ -245,7 +245,6 @@
       }
     };
 
-    // 分三次延迟注入，确保无论 JS 加载快慢都能吃到配置
     setTimeout(injectProperties, 100);
     setTimeout(injectProperties, 500);
     setTimeout(injectProperties, 1200);
@@ -330,21 +329,6 @@
       ];
     }
 
-    function resolveTheme(hsl, isDynamicCycle = false) {
-      if (isDynamicCycle) return { theme: "cycle", fineTuneHue: 0, isMono: false };
-      if (hsl.s < 0.12 || hsl.l < 0.08 || hsl.l > 0.94) return { theme: "monochrome", fineTuneHue: 0, isMono: true };
-      let bestTheme = "nocturnal", minDiff = 360, basePresetHue = 260;
-      for (const t of THEME_HUES) {
-        let diff = Math.abs(t.hue - hsl.h);
-        if (diff > 180) diff = 360 - diff;
-        if (diff < minDiff) { minDiff = diff; bestTheme = t.id; basePresetHue = t.hue; }
-      }
-      let fineTuneHue = hsl.h - basePresetHue;
-      if (fineTuneHue > 180) fineTuneHue -= 360;
-      if (fineTuneHue < -180) fineTuneHue += 360;
-      return { theme: bestTheme, fineTuneHue, isMono: false };
-    }
-
     let activeCompensatedPeak = null;
 
     const hookWebGLContext = (gl) => {
@@ -384,7 +368,7 @@
     let tailSmoothWeight = 1.0;
     const ZERO_ARRAY = new Array(128).fill(0);
 
-    // 同页面直连桥接器（不冻结 requestAnimationFrame，保证 3D 场景始终活跃）
+    // 同页面直连桥接器
     window.__SPX_WALLPAPER_BRIDGE__ = {
       pauseRender() {
         tailSmoothWeight = 0;
@@ -428,19 +412,62 @@
           if (typeof registeredAudioCallback === 'function') registeredAudioCallback(ZERO_ARRAY);
         }
       },
-      updateThemeColors({ accentColor, averageColor, baseColor, targetColors, cycle } = {}) {
-        let bgDominant = (targetColors && targetColors[0]) || accentColor || baseColor || averageColor || '#7b68ee';
+      updateThemeColors(colorPayload = {}) {
+        const {
+          accentColor,
+          averageColor,
+          baseColor,
+          targetColors,
+          gradients,
+          tokens,
+          cycle
+        } = colorPayload;
+
+        // 优先取饱和度与亮度适中的色彩用于提取色相（防止深色背景导致误判为黑白单色）
+        let bgDominant =
+          (targetColors && targetColors[0]) ||
+          (gradients?.light?.colors && gradients.light.colors[0]) ||
+          accentColor ||
+          baseColor ||
+          tokens?.light?.primaryColor ||
+          averageColor ||
+          '#7b68ee';
+
         if (typeof bgDominant === 'string' && bgDominant.startsWith('rgb')) {
           const rgbNums = bgDominant.match(/\d+/g);
           if (rgbNums && rgbNums.length >= 3) {
             bgDominant = '#' + ((1 << 24) + (parseInt(rgbNums[0]) << 16) + (parseInt(rgbNums[1]) << 8) + parseInt(rgbNums[2])).toString(16).slice(1);
           }
         }
+
+        if (gradients?.dark?.gradient) {
+          document.body.style.background = gradients.dark.gradient;
+        }
+
         const hsl = parseHSLFromHex(bgDominant);
-        const { theme, fineTuneHue, isMono } = resolveTheme(hsl, Boolean(cycle));
+        const isMono = !cycle && (hsl.s < 0.10 || hsl.l < 0.04 || hsl.l > 0.95);
+        let theme = "nocturnal", fineTuneHue = 0;
+
+        if (cycle) {
+          theme = "cycle";
+        } else if (isMono) {
+          theme = "monochrome";
+        } else {
+          let minDiff = 360, basePresetHue = 260;
+          for (const t of THEME_HUES) {
+            let diff = Math.abs(t.hue - hsl.h);
+            if (diff > 180) diff = 360 - diff;
+            if (diff < minDiff) { minDiff = diff; theme = t.id; basePresetHue = t.hue; }
+          }
+          fineTuneHue = hsl.h - basePresetHue;
+          if (fineTuneHue > 180) fineTuneHue -= 360;
+          if (fineTuneHue < -180) fineTuneHue += 360;
+        }
+
         window.wallpaperPropertyListener?.applyUserProperties?.({ theme: { value: theme } });
         const rawPresetPeak = DEFAULT_PEAK_PRESETS[theme] || DEFAULT_PEAK_PRESETS["nocturnal"];
         activeCompensatedPeak = rotateColorHue(rawPresetPeak, -fineTuneHue);
+
         setTimeout(() => {
           const canvas = document.querySelector('#root canvas');
           if (!canvas) return;
