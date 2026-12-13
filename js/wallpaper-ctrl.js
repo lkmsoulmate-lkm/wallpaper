@@ -1,9 +1,8 @@
 /**
- * wallpaper-engine.js
- * 整合模块：Web Audio 频谱分析发射器 + 3D 壁纸镜头与交互控制台
+ * js/wallpaper-engine.js
+ * 单页同源直连版：Web Audio 频谱分析 + 3D 地形镜头与交互控制台
  */
 
-// 外部音频状态引用（由 app.js 注入）
 let audioRefs = {
   audioEngine: null,
   audioCtx: null,
@@ -15,7 +14,11 @@ export function bindAudioEngine(refs) {
   audioRefs = { ...audioRefs, ...refs };
 }
 
-// ================= 1. 音频可视化与频谱分析部分 =================
+function getBridge() {
+  return window.__SPX_WALLPAPER_BRIDGE__ || null;
+}
+
+// ================= 1. 音频可视化与频谱分析 =================
 
 let lastKickEnergy = 0;
 let lastMidEnergy = 0;
@@ -27,14 +30,7 @@ let forceDropTriggerFrame = 0;
 let isPausedFrozen = false;
 
 export function isWallpaperActive() {
-  const pView = document.getElementById('playerView');
-  // 兼容独立测试页（无 #playerView 时默认视为激活）或主站影院模式
-  if (!pView) {
-    return Boolean(document.getElementById('wallpaperIframe'));
-  }
-  const isExpanded = pView.classList.contains('show');
-  const curMode = localStorage.getItem('spx_cover_mode') || 'newVinyl';
-  return Boolean(isExpanded && curMode === 'newVinyl');
+  return Boolean(document.getElementById('root'));
 }
 
 export function fastVisualizerTick() {
@@ -50,42 +46,20 @@ export function fastVisualizerTick() {
     audioCtx.resume().catch(() => {});
   }
 
-  const wallpaperIframe = document.getElementById('wallpaperIframe');
-  if (!wallpaperIframe || !wallpaperIframe.contentWindow) return;
-
-  const isWpActive = isWallpaperActive();
-
-  if (!isWpActive) {
-    if (!isPausedFrozen) {
-      isPausedFrozen = true;
-      wallpaperIframe.style.setProperty('visibility', 'hidden', 'important');
-      wallpaperIframe.style.setProperty('opacity', '0', 'important');
-      try {
-        wallpaperIframe.contentWindow.postMessage({ type: 'PAUSE_RENDER' }, '*');
-      } catch (_) {}
-    }
-    return;
-  }
+  const bridge = getBridge();
+  if (!bridge) return;
 
   if (!isPlaying) {
     if (!isPausedFrozen) {
       isPausedFrozen = true;
-      wallpaperIframe.style.setProperty('visibility', 'visible', 'important');
-      wallpaperIframe.style.setProperty('opacity', '0.85', 'important');
-      try {
-        wallpaperIframe.contentWindow.postMessage({ type: 'PAUSE_RENDER' }, '*');
-      } catch (_) {}
+      bridge.pauseRender();
     }
     return;
   }
 
   if (isPausedFrozen) {
     isPausedFrozen = false;
-    wallpaperIframe.style.setProperty('visibility', 'visible', 'important');
-    wallpaperIframe.style.setProperty('opacity', '0.85', 'important');
-    try {
-      wallpaperIframe.contentWindow.postMessage({ type: 'RESUME_RENDER' }, '*');
-    } catch (_) {}
+    bridge.resumeRender();
   }
 
   if (analyserNode && realFreqData) {
@@ -100,7 +74,6 @@ export function fastVisualizerTick() {
 
     const energyDelta = currentKickEnergy - lastKickEnergy;
 
-    // 迟滞门限判断低频鼓点激活状态
     if (!isKickActive) {
       if (currentKickEnergy > 62 && currentKickEnergy > currentMidEnergy * 0.75) {
         isKickActive = true;
@@ -111,7 +84,6 @@ export function fastVisualizerTick() {
       }
     }
 
-    // 持续高能量破局脉冲计数
     const isSustainedSinging = currentKickEnergy > 50 || currentMidEnergy > 75;
     if (isSustainedSinging) {
       continuousHighEnergyFrames++;
@@ -123,7 +95,6 @@ export function fastVisualizerTick() {
       continuousHighEnergyFrames = Math.max(0, continuousHighEnergyFrames - 2);
     }
 
-    // 重拍冲击保持帧
     const isHeavyKickDrop =
       isKickActive &&
       currentKickEnergy > 90 &&
@@ -182,13 +153,7 @@ export function fastVisualizerTick() {
       lastKickEnergy = currentKickEnergy;
       lastMidEnergy = currentMidEnergy;
 
-      wallpaperIframe.contentWindow.postMessage(
-        {
-          type: 'WE_AUDIO',
-          data: output,
-        },
-        '*'
-      );
+      bridge.pushAudio(output);
       return;
     }
 
@@ -202,7 +167,7 @@ export function initVisualizer() {
   fastVisualizerTick();
 }
 
-// ================= 2. 3D 壁纸镜头与画质控制器 =================
+// ================= 2. 3D 地形镜头与画质控制器 =================
 
 export const WallpaperController = {
   state: {
@@ -231,37 +196,25 @@ export const WallpaperController = {
   },
 
   canCommunicate() {
-    return isWallpaperActive();
+    return isWallpaperActive() && Boolean(getBridge());
   },
 
   syncCamera() {
     if (!this.canCommunicate() || this.isSuspended) return;
-    const iframe = document.getElementById('wallpaperIframe');
-    if (!iframe || !iframe.contentWindow) return;
-    iframe.contentWindow.postMessage(
-      {
-        type: 'CAMERA_CONFIG',
-        distance: Math.round(this.state.distance * 10) / 10,
-        autoRotate: this.state.autoRotate,
-        rotateSpeed: this.state.rotateSpeed,
-        angleY: this.state.angleY,
-        angleX: this.state.angleX,
-      },
-      '*'
-    );
+    getBridge().setCamera({
+      distance: Math.round(this.state.distance * 10) / 10,
+      autoRotate: this.state.autoRotate,
+      rotateSpeed: this.state.rotateSpeed,
+      angleY: this.state.angleY,
+      angleX: this.state.angleX,
+    });
   },
 
   syncQuality(targetSize) {
-    const iframe = document.getElementById('wallpaperIframe');
-    if (!iframe || !iframe.contentWindow) return;
+    const bridge = getBridge();
+    if (!bridge) return;
     const size = targetSize !== undefined ? targetSize : this.state.gridSize || 640;
-    iframe.contentWindow.postMessage(
-      {
-        type: 'QUALITY_CONFIG',
-        gridSize: Number(size),
-      },
-      '*'
-    );
+    bridge.setQuality(Number(size));
   },
 
   setQuality(size = 640) {
@@ -281,22 +234,16 @@ export const WallpaperController = {
   suspend() {
     this.isSuspended = true;
     this.state.gridSize = 120;
-    const iframe = document.getElementById('wallpaperIframe');
-    if (!iframe || !iframe.contentWindow) return;
-    try {
-      this.syncQuality(120);
-      iframe.contentWindow.postMessage(
-        {
-          type: 'CAMERA_CONFIG',
-          distance: this.state.distance,
-          autoRotate: false,
-          rotateSpeed: 0,
-          angleY: this.state.angleY,
-          angleX: this.state.angleX,
-        },
-        '*'
-      );
-    } catch (_) {}
+    const bridge = getBridge();
+    if (!bridge) return;
+    this.syncQuality(120);
+    bridge.setCamera({
+      distance: this.state.distance,
+      autoRotate: false,
+      rotateSpeed: 0,
+      angleY: this.state.angleY,
+      angleX: this.state.angleX,
+    });
   },
 
   resumeQuality() {
@@ -372,17 +319,11 @@ export const WallpaperController = {
     const launch = () => {
       if (this.canCommunicate()) {
         this.resumeQuality();
-      } else {
-        this.suspend();
       }
       requestAnimationFrame((t) => this._tick(t));
     };
 
-    const iframe = document.getElementById('wallpaperIframe');
-    if (iframe) {
-      iframe.addEventListener('load', () => setTimeout(launch, 300));
-    }
-    setTimeout(launch, 500);
+    setTimeout(launch, 200);
   },
 };
 
@@ -426,7 +367,7 @@ export function initWallpaperInteractiveConsole() {
     if (!ctrl) return;
     const st = ctrl.state;
 
-    const curGrid = Number(ctrl.userGridSize || st.gridSize) || 320;
+    const curGrid = Number(ctrl.userGridSize || st.gridSize) || 640;
     if (qualityValText) {
       qualityValText.innerText = qualityLabelMap[curGrid] || `${curGrid} 自定义`;
     }
@@ -513,12 +454,8 @@ export function initWallpaperInteractiveConsole() {
   }
 
   if (zoomSlider) {
-    zoomSlider.addEventListener('mousedown', () => {
-      isDraggingSlider = true;
-    });
-    window.addEventListener('mouseup', () => {
-      isDraggingSlider = false;
-    });
+    zoomSlider.addEventListener('mousedown', () => { isDraggingSlider = true; });
+    window.addEventListener('mouseup', () => { isDraggingSlider = false; });
     zoomSlider.oninput = (e) => {
       const val = parseFloat(e.target.value);
       WallpaperController.state.autoZoom = false;
