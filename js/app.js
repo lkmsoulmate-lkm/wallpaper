@@ -50,7 +50,7 @@ function ensureAudioGraph() {
 
 export async function fetchAndPlaySpxAudio({
   id = '3339460430',
-  br = '999',
+  br = '320',
   source = 'netease',
   type = 'url',
   autoPlay = true,
@@ -130,7 +130,7 @@ function bootstrap() {
   window.spxAudioEngine = audioEngine;
 
   fetchAndPlaySpxAudio({
-    br: '999',
+    br: '320',
     id: '3339460430',
     source: 'netease',
     type: 'url',
