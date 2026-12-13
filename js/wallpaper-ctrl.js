@@ -1,6 +1,6 @@
 /**
  * js/wallpaper-engine.js
- * 单页同源直连版：Web Audio 频谱分析 + 3D 地形镜头与交互控制台
+ * 全频段波浪起伏版：瞬态差分动态算法 + 3D 地形镜头与交互控制台
  */
 
 let audioRefs = {
@@ -18,15 +18,10 @@ function getBridge() {
   return window.__SPX_WALLPAPER_BRIDGE__ || null;
 }
 
-// ================= 1. 音频可视化与频谱分析 =================
+// ================= 1. 全频段瞬态起伏频谱分析 =================
 
-let lastKickEnergy = 0;
-let lastMidEnergy = 0;
-let lowEndTracker = 0;
-let impactHoldFrames = 0;
-let isKickActive = false;
-let continuousHighEnergyFrames = 0;
-let forceDropTriggerFrame = 0;
+const prevBins = new Float32Array(128);
+const envelopeBins = new Float32Array(128);
 let isPausedFrozen = false;
 
 export function isWallpaperActive() {
@@ -52,6 +47,8 @@ export function fastVisualizerTick() {
   if (!isPlaying) {
     if (!isPausedFrozen) {
       isPausedFrozen = true;
+      prevBins.fill(0);
+      envelopeBins.fill(0);
       bridge.pauseRender();
     }
     return;
@@ -65,100 +62,50 @@ export function fastVisualizerTick() {
   if (analyserNode && realFreqData) {
     analyserNode.getByteFrequencyData(realFreqData);
 
-    const currentKickEnergy = (realFreqData[1] + realFreqData[2] + realFreqData[3]) / 3;
-    let currentMidEnergy = 0;
-    for (let i = 8; i <= 30; i++) {
-      currentMidEnergy += realFreqData[i];
-    }
-    currentMidEnergy = currentMidEnergy / 23;
+    const output = new Array(128).fill(0);
+    let hasSignal = false;
 
-    const energyDelta = currentKickEnergy - lastKickEnergy;
+    for (let i = 0; i < 128; i++) {
+      // 1. 原始归一化能量 (0.0 ~ 1.0)
+      const raw = realFreqData[i] / 255;
+      if (raw > 0.01) hasSignal = true;
 
-    if (!isKickActive) {
-      if (currentKickEnergy > 62 && currentKickEnergy > currentMidEnergy * 0.75) {
-        isKickActive = true;
-      }
-    } else {
-      if (currentKickEnergy < 35 || currentMidEnergy > currentKickEnergy * 1.55) {
-        isKickActive = false;
-      }
-    }
+      // 2. 计算瞬态增量（只捕捉能量突然抬升的瞬间，过滤掉持续不变的闷响/底噪）
+      const delta = Math.max(0, raw - prevBins[i]);
+      prevBins[i] = raw * 0.85; // 快速衰减基线，确保下一拍还能触发差值
 
-    const isSustainedSinging = currentKickEnergy > 50 || currentMidEnergy > 75;
-    if (isSustainedSinging) {
-      continuousHighEnergyFrames++;
-      if (continuousHighEnergyFrames >= 200) {
-        forceDropTriggerFrame = 2;
-        continuousHighEnergyFrames = 0;
-      }
-    } else {
-      continuousHighEnergyFrames = Math.max(0, continuousHighEnergyFrames - 2);
-    }
-
-    const isHeavyKickDrop =
-      isKickActive &&
-      currentKickEnergy > 90 &&
-      energyDelta > 12 &&
-      currentKickEnergy > currentMidEnergy * 1.15;
-
-    if (isHeavyKickDrop) {
-      impactHoldFrames = 2;
-    } else if (impactHoldFrames > 0) {
-      impactHoldFrames--;
-    }
-
-    if (currentKickEnergy > 0 || currentMidEnergy > 0) {
-      const output = new Array(128).fill(0);
-      const targetLow = isKickActive ? currentKickEnergy / 255 : 0;
-
-      if (targetLow > lowEndTracker) {
-        lowEndTracker = lowEndTracker * 0.2 + targetLow * 0.8;
+      // 3. 分频段增益补偿（中高频在自然音乐中能量远弱于低频，必须补偿才能在四周起波浪）
+      let bandGain = 1.0;
+      if (i < 6) {
+        // 中心重低音区：适度收敛，防止中间顶成一个死包
+        bandGain = 0.72;
+      } else if (i < 32) {
+        // 中低频 & 人声律动区：加强起伏
+        bandGain = 1.35;
+      } else if (i < 80) {
+        // 中高频乐器区：显著提亮
+        bandGain = 1.95;
       } else {
-        lowEndTracker = lowEndTracker * 0.72;
+        // 边缘高频泛音区：放大细腻波纹
+        bandGain = 2.6;
       }
 
-      for (let i = 0; i < 128; i++) {
-        let val = realFreqData[i] / 255;
+      // 4. 混合「70% 瞬态冲击 + 30% 轮廓能量」，拉开峰谷落差
+      const targetVal = Math.pow(delta * 2.2 + raw * 0.35, 1.35) * bandGain;
 
-        if (i < 4) {
-          if (!isKickActive) {
-            val = 0;
-          } else {
-            const rawDynamic = val * 0.65 + lowEndTracker * 0.35;
-            val = Math.pow(rawDynamic, 1.2) * 1.35;
-
-            if (forceDropTriggerFrame === 2) {
-              val = Math.min(1.0, val * 1.25 + 0.15);
-            } else if (forceDropTriggerFrame === 1) {
-              val *= 0.55;
-            }
-
-            if (impactHoldFrames > 0) {
-              val *= 0.55;
-            }
-          }
-        } else if (i >= 4 && i <= 35) {
-          val = Math.pow(val, 4.0) * 0.05;
-        } else {
-          val = Math.pow(val, 3.0) * 0.03;
-        }
-
-        output[i] = Math.min(1.0, Math.max(0, val)) * 0.55;
+      // 5. 快起快落包络（上升瞬间响应 85%，回落每帧衰减 28%，形成干脆的上下弹跳）
+      if (targetVal > envelopeBins[i]) {
+        envelopeBins[i] = envelopeBins[i] * 0.15 + targetVal * 0.85;
+      } else {
+        envelopeBins[i] = envelopeBins[i] * 0.72;
       }
 
-      if (forceDropTriggerFrame > 0) {
-        forceDropTriggerFrame--;
-      }
-
-      lastKickEnergy = currentKickEnergy;
-      lastMidEnergy = currentMidEnergy;
-
-      bridge.pushAudio(output);
-      return;
+      output[i] = Math.min(1.0, Math.max(0, envelopeBins[i])) * 0.85;
     }
 
-    lastKickEnergy = currentKickEnergy;
-    lastMidEnergy = currentMidEnergy;
+    if (hasSignal) {
+      bridge.pushAudio(output);
+    }
   }
 }
 
@@ -171,15 +118,15 @@ export function initVisualizer() {
 
 export const WallpaperController = {
   state: {
-    distance: 80,
+    distance: 75,
     autoRotate: false,
     rotateSpeed: 6,
     angleY: 28,
     angleX: 48,
     autoZoom: false,
-    gridSize: 640,
+    gridSize: 320,
   },
-  userGridSize: 640,
+  userGridSize: 320,
   isSuspended: false,
   zoomConfig: {
     baseDistance: 75,
@@ -213,13 +160,13 @@ export const WallpaperController = {
   syncQuality(targetSize) {
     const bridge = getBridge();
     if (!bridge) return;
-    const size = targetSize !== undefined ? targetSize : this.state.gridSize || 640;
+    const size = targetSize !== undefined ? targetSize : this.state.gridSize || 320;
     bridge.setQuality(Number(size));
   },
 
-  setQuality(size = 640) {
+  setQuality(size = 320) {
     const validSizes = [120, 150, 320, 640, 1080, 4096];
-    const targetSize = validSizes.includes(Number(size)) ? Number(size) : 640;
+    const targetSize = validSizes.includes(Number(size)) ? Number(size) : 320;
     this.userGridSize = targetSize;
     try {
       localStorage.setItem('spx_wallpaper_grid_size', String(targetSize));
@@ -367,7 +314,7 @@ export function initWallpaperInteractiveConsole() {
     if (!ctrl) return;
     const st = ctrl.state;
 
-    const curGrid = Number(ctrl.userGridSize || st.gridSize) || 640;
+    const curGrid = Number(ctrl.userGridSize || st.gridSize) || 320;
     if (qualityValText) {
       qualityValText.innerText = qualityLabelMap[curGrid] || `${curGrid} 自定义`;
     }
