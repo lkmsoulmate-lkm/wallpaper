@@ -7,7 +7,7 @@ import {
   bindAudioEngine,
   initVisualizer,
   initWallpaperInteractiveConsole,
-} from './wallpaper-engine.js';
+} from './wallpaper-ctrl.js';
 
 const SPX_API_URL = 'https://wy.spx-care.cc/SPX';
 
